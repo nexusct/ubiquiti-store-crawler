@@ -5,6 +5,16 @@ Ubiquiti Store Crawler
 This script crawls the Ubiquiti store website (https://store.ui.com/us/),
 downloads all pages, product information, images, videos, and PDF files,
 and organizes them in a structured way.
+
+Security Features:
+- SSL/TLS verification enabled (verify=True) for all requests
+- URL validation to prevent SSRF and injection attacks
+- Path traversal protection with sanitization and validation
+- File size limits to prevent resource exhaustion
+- Rate limiting with configurable delays
+- Timeout protection on all HTTP requests
+- Safe filename sanitization
+- Restricted to store.ui.com domain only
 """
 
 import os
@@ -41,6 +51,7 @@ HEADERS = {
     "Connection": "keep-alive",
 }
 DELAY = 1  # Delay between requests in seconds
+MAX_FILE_SIZE = 500 * 1024 * 1024  # 500 MB maximum file size
 
 # File extensions to download
 IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg']
@@ -55,30 +66,56 @@ product_categories = {}
 all_text_content = []
 
 def create_directory(path):
-    """Create directory if it doesn't exist."""
-    if not os.path.exists(path):
-        os.makedirs(path)
-        logger.info(f"Created directory: {path}")
+    """Create directory if it doesn't exist, with path validation."""
+    # Resolve the path to absolute and normalize it
+    abs_path = os.path.abspath(path)
+    base_dir = os.path.abspath(OUTPUT_DIR)
+    
+    # Ensure the path is within OUTPUT_DIR to prevent directory traversal
+    if not abs_path.startswith(base_dir):
+        logger.error(f"Invalid path attempted: {path}. Must be within {OUTPUT_DIR}")
+        raise ValueError(f"Path {path} is outside the allowed directory")
+    
+    if not os.path.exists(abs_path):
+        os.makedirs(abs_path)
+        logger.info(f"Created directory: {abs_path}")
 
 def sanitize_filename(filename):
-    """Sanitize filename to be valid on all operating systems."""
+    """Sanitize filename to be valid on all operating systems and prevent path traversal."""
     # Replace invalid characters with underscore
     invalid_chars = r'[<>:"/\\|?*]'
     sanitized = re.sub(invalid_chars, '_', filename)
+    # Remove any path traversal attempts
+    sanitized = sanitized.replace('..', '_')
     # Remove leading/trailing whitespace and periods
     sanitized = sanitized.strip().strip('.')
+    # Remove any null bytes
+    sanitized = sanitized.replace('\0', '')
     # Limit length
     if len(sanitized) > 240:
         sanitized = sanitized[:240]
     return sanitized or "unnamed"
 
 def download_file(url, output_path):
-    """Download a file from url to output_path."""
+    """Download a file from url to output_path with size limit."""
     try:
-        response = requests.get(url, headers=HEADERS, stream=True)
+        response = requests.get(url, headers=HEADERS, stream=True, timeout=30, verify=True)
         if response.status_code == 200:
+            # Check file size before downloading
+            content_length = response.headers.get('content-length')
+            if content_length and int(content_length) > MAX_FILE_SIZE:
+                logger.warning(f"File too large ({content_length} bytes): {url}")
+                return False
+            
+            # Download with size checking
+            downloaded_size = 0
             with open(output_path, 'wb') as f:
                 for chunk in response.iter_content(chunk_size=8192):
+                    downloaded_size += len(chunk)
+                    if downloaded_size > MAX_FILE_SIZE:
+                        logger.warning(f"File exceeded size limit during download: {url}")
+                        os.remove(output_path)
+                        return False
                     f.write(chunk)
             logger.info(f"Downloaded: {url} to {output_path}")
             return True
@@ -87,6 +124,8 @@ def download_file(url, output_path):
             return False
     except Exception as e:
         logger.error(f"Error downloading {url}: {str(e)}")
+        if os.path.exists(output_path):
+            os.remove(output_path)
         return False
 
 def get_url_content(url):
@@ -96,7 +135,7 @@ def get_url_content(url):
     
     for attempt in range(max_retries):
         try:
-            response = requests.get(url, headers=HEADERS, timeout=30)
+            response = requests.get(url, headers=HEADERS, timeout=30, verify=True)
             if response.status_code == 200:
                 return response.text
             elif response.status_code == 429:
@@ -118,10 +157,17 @@ def is_valid_url(url):
     if not url:
         return False
     
+    # Prevent javascript: and data: URLs
+    if url.strip().lower().startswith(('javascript:', 'data:', 'file:', 'ftp:')):
+        return False
+    
     parsed = urlparse(url)
     
     # Check if it's a full URL
     if parsed.scheme:
+        # Only allow http and https schemes
+        if parsed.scheme not in ('http', 'https'):
+            return False
         return parsed.netloc == "store.ui.com" and parsed.path.startswith("/us/")
     
     # Check relative URLs

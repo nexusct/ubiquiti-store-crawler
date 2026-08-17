@@ -1,0 +1,8 @@
+# Web scraping and HTTP requests
+requests>=2.32.0,<3.0.0
+
+# HTML parsing
+beautifulsoup4>=4.12.3,<5.0.0
+
+# Optional: Additional parser for BeautifulSoup (faster than html.parser)
+lxml>=5.2.0,<6.0.0
