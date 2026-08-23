@@ -1,8 +1,11 @@
 # Web scraping and HTTP requests
-requests>=2.32.0,<3.0.0
+# Pinned to 2.34.2 to fix CVE-2024-47081 (.netrc leak) and CVE-2026-25645 (temp file reuse)
+requests>=2.34.2,<3.0.0
 
 # HTML parsing
-beautifulsoup4>=4.12.3,<5.0.0
+# Latest stable version with security patches
+beautifulsoup4>=4.15.0,<5.0.0
 
-# Optional: Additional parser for BeautifulSoup (faster than html.parser)
-lxml>=5.2.0,<6.0.0
+# Additional parser for BeautifulSoup
+# Pinned to 6.1.2 to fix CVE-2026-41066 (XXE vulnerability allowing local file access)
+lxml>=6.1.2,<7.0.0
